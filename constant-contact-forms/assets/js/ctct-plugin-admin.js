@@ -679,8 +679,10 @@ window.CTCTForms = {};
     var disconnect = document.querySelectorAll(that.cache.disconnect);
     if (disconnect) {
       Array.from(disconnect).forEach(function (item) {
-        item.addEventListener('click', function () {
-          return confirm(window.ctctTexts.disconnectconfirm);
+        item.addEventListener('click', function (event) {
+          if (!confirm(window.ctctTexts.disconnectconfirm)) {
+            event.preventDefault();
+          }
         });
       });
     }

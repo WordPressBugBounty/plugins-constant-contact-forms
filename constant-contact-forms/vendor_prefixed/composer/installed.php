@@ -2,8 +2,8 @@
   'root' => 
   array (
     'name' => 'constantcontact/constant-contact-forms',
-    'pretty_version' => '2.22.3',
-    'version' => '2.22.3.0',
+    'pretty_version' => '2.22.4',
+    'version' => '2.22.4.0',
     'reference' => NULL,
     'type' => 'library',
     'install_path' => __DIR__ . '/../',

@@ -4,7 +4,7 @@
 
 namespace ConstantContact\ConstantContactForms\Composer\Autoload;
 
-class ComposerStaticInit463d060c6879a4bfdb80f49ca38e5ea2
+class ComposerStaticInit0a1bd11040fd5445466c032ae16217d9
 {
     public static $prefixLengthsPsr4 = array (
         'C' =>
@@ -194,9 +194,9 @@ class ComposerStaticInit463d060c6879a4bfdb80f49ca38e5ea2
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit463d060c6879a4bfdb80f49ca38e5ea2::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit463d060c6879a4bfdb80f49ca38e5ea2::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit463d060c6879a4bfdb80f49ca38e5ea2::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit0a1bd11040fd5445466c032ae16217d9::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit0a1bd11040fd5445466c032ae16217d9::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit0a1bd11040fd5445466c032ae16217d9::$classMap;
 
         }, null, ClassLoader::class);
     }

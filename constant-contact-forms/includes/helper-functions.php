@@ -512,6 +512,42 @@ function constant_contact_get_font_dropdown_sizes(): array {
 }
 
 /**
+ * Restrict a form title heading level to h1-h6.
+ *
+ * The value is used as an HTML tag name, where escaping functions can't make arbitrary input safe.
+ *
+ * @since 2.22.4
+ *
+ * @param mixed $heading_level Heading level to check. Untyped, as tampered requests can contain an array.
+ * @return string Valid heading tag name. Default 'h3'.
+ */
+function constant_contact_sanitize_heading_level( $heading_level ): string {
+	$allowed = [ 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ];
+
+	return in_array( $heading_level, $allowed, true ) ? $heading_level : 'h3';
+}
+
+/**
+ * Restrict a list of address fields to the ones the plugin supports.
+ *
+ * The values are used in HTML attributes and field names when a form is displayed.
+ *
+ * @since 2.22.4
+ *
+ * @param mixed $fields Address fields to check. Untyped, as tampered requests can contain anything.
+ * @return array Supported address fields, in their original order.
+ */
+function constant_contact_sanitize_address_fields( $fields ): array {
+	if ( ! is_array( $fields ) ) {
+		return [];
+	}
+
+	$allowed = [ 'country', 'street', 'city', 'state', 'zip' ];
+
+	return array_values( array_filter( $fields, static fn( $field ) => in_array( $field, $allowed, true ) ) );
+}
+
+/**
  * Retrieve a CSS customization setting for a given form.
  *
  * Provide the post meta key or global setting key to retrieve.
@@ -541,10 +577,20 @@ function constant_contact_get_css_customization( int $form_id, string $customiza
  * Set if we have an exception to deal with.
  *
  * @since 1.6.0
+ * @since 2.22.4 Clears any permanently saved dismissal of the exceptions notice when an exception occurs.
  *
  * @param string $status Status value to set.
  */
 function constant_contact_set_has_exceptions( string $status = 'true' ): void {
+	// Releases before 2.11.0 saved dismissals of this notice permanently, which would hide every later error.
+	if ( 'true' === $status ) {
+		$notifications = constant_contact()->get_notifications();
+
+		if ( $notifications->was_notification_dismissed( 'exceptions' ) ) {
+			$notifications->delete_dismissed_notification( 'exceptions' );
+		}
+	}
+
 	update_option( 'ctct_exceptions_exist', $status );
 }
 
@@ -567,8 +613,14 @@ function constant_contact_get_has_exceptions(): bool {
  * @param string $status Status value to set.
  *
  * @since 2.10.0
+ * @since 2.22.4 Resets a previous dismissal of the reconnect notice when a reconnect is newly needed.
  */
 function constant_contact_set_needs_manual_reconnect( string $status = 'true' ): void {
+	// Only when newly needed, so a dismissal still holds for the rest of the current outage.
+	if ( 'true' === $status && ! constant_contact_get_needs_manual_reconnect() ) {
+		constant_contact()->get_notifications()->delete_dismissed_notification( 'account_disconnect_reconnect' );
+	}
+
 	update_option( 'ctct_maybe_needs_reconnected', $status );
 }
 
@@ -605,9 +657,58 @@ function constant_contact_location_and_line( string $location = '', string $line
 }
 
 /**
+ * Check whether content embeds a form, by shortcode or by the single form block.
+ *
+ * Blocks nested inside other blocks (columns, groups, and so on) are included.
+ *
+ * @since 2.22.4
+ *
+ * @param  string $content Post or widget content.
+ * @param  int    $form_id Form ID.
+ * @return bool            Whether the content references the form.
+ */
+function constant_contact_content_has_form( string $content, int $form_id ): bool {
+	if ( $form_id <= 0 || '' === $content ) {
+		return false;
+	}
+
+	if ( str_contains( $content, '[ctct' ) && preg_match_all( '/' . get_shortcode_regex( [ 'ctct' ] ) . '/', $content, $matches, PREG_SET_ORDER ) ) {
+		foreach ( $matches as $shortcode ) {
+			$atts = shortcode_parse_atts( $shortcode[3] );
+			if ( is_array( $atts ) && isset( $atts['form'] ) && absint( $atts['form'] ) === $form_id ) {
+				return true;
+			}
+		}
+	}
+
+	if ( has_block( 'constant-contact/single-contact-form', $content ) ) {
+		$blocks = parse_blocks( $content );
+		while ( $blocks ) {
+			$block = array_shift( $blocks );
+			if (
+				'constant-contact/single-contact-form' === $block['blockName'] &&
+				isset( $block['attrs']['selectedForm'] ) &&
+				absint( $block['attrs']['selectedForm'] ) === $form_id
+			) {
+				return true;
+			}
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				array_push( $blocks, ...$block['innerBlocks'] );
+			}
+		}
+	}
+
+	return false;
+}
+
+/**
  * Get posts containing specified form ID.
  *
+ * Covers shortcodes and the single form block in any post type, including
+ * synced patterns and block theme templates.
+ *
  * @since 1.8.0
+ * @since 2.22.4 Also matches the single form block.
  *
  * @param  int $form_id Form ID.
  * @return array        Array of posts containing the form ID.
@@ -615,26 +716,42 @@ function constant_contact_location_and_line( string $location = '', string $line
 function constant_contact_get_posts_by_form( $form_id ): array {
 	global $wpdb;
 
+	$form_id = absint( $form_id );
+
+	// The LIKE clauses narrow the candidates; constant_contact_content_has_form() confirms each match.
 	$shortcode_like      = $wpdb->esc_like( '[ctct' );
 	$post_id_like_single = $wpdb->esc_like( "form='{$form_id}'" );
 	$post_id_like_double = $wpdb->esc_like( "form=\"{$form_id}\"" );
+	$block_like          = $wpdb->esc_like( '<!-- wp:constant-contact/single-contact-form ' );
+	$block_attr_string   = $wpdb->esc_like( "\"selectedForm\":\"{$form_id}\"" );
+	$block_attr_number   = $wpdb->esc_like( "\"selectedForm\":{$form_id}" );
 	$posts               = $wpdb->get_results(
 		$wpdb->prepare(
-			"SELECT ID, post_title, post_type FROM {$wpdb->posts} WHERE (`post_content` LIKE %s OR `post_content` LIKE %s) AND `post_status` = %s ORDER BY post_type ASC",
+			"SELECT ID, post_title, post_type, post_content FROM {$wpdb->posts} WHERE (`post_content` LIKE %s OR `post_content` LIKE %s OR `post_content` LIKE %s OR `post_content` LIKE %s) AND `post_status` = %s ORDER BY post_type ASC",
 			"%{$shortcode_like}%{$post_id_like_single}%",
 			"%{$shortcode_like}%{$post_id_like_double}%",
+			"%{$block_like}%{$block_attr_string}%",
+			"%{$block_like}%{$block_attr_number}%",
 			'publish'
 		),
 		ARRAY_A
 	);
 
+	$posts = array_values(
+		array_filter(
+			$posts,
+			static fn( $post ) => constant_contact_content_has_form( (string) $post['post_content'], $form_id )
+		)
+	);
+
 	array_walk(
 		$posts,
 		function( &$value, $key ) {
-			$value = [
+			$post_type_object = get_post_type_object( $value['post_type'] );
+			$value            = [
 				'type'  => 'post',
 				'url'   => get_edit_post_link( $value['ID'] ),
-				'label' => get_post_type_object( $value['post_type'] )->labels->singular_name,
+				'label' => $post_type_object ? $post_type_object->labels->singular_name : $value['post_type'],
 				'id'    => $value['ID'],
 			];
 		}
@@ -647,31 +764,36 @@ function constant_contact_get_posts_by_form( $form_id ): array {
  * Get links and info on widgets containing specified form ID.
  *
  * @since  1.8.0
+ * @since 2.22.4 Also checks block widgets, for the single form block and shortcodes.
  *
  * @param  int $form_id Form ID.
  * @return array        Array of widgets containing the form ID.
  */
 function constant_contact_get_widgets_by_form( $form_id ): array {
-	$return = [];
+	$return  = [];
+	$form_id = absint( $form_id );
 
-	foreach ( [ 'ctct_form', 'text' ] as $widget_type ) {
-		$data    = [
+	foreach ( [ 'ctct_form', 'text', 'block' ] as $widget_type ) {
+		$data      = [
 			'form_id' => $form_id,
 			'type'    => $widget_type,
 		];
-		$widgets = array_filter(
-			get_option( "widget_{$widget_type}", [] ),
+		$instances = get_option( "widget_{$widget_type}", [] );
+		$widgets   = array_filter(
+			is_array( $instances ) ? $instances : [],
 			function( $value ) use ( $data ) {
+				if ( ! is_array( $value ) ) {
+					return false;
+				}
 				if ( 'ctct_form' === $data['type'] ) {
 					// We get this primarily from classic widgets as opposed to widget blocks.
-					if ( is_array( $value ) && array_key_exists( 'ctct_form_id', $value ) ) {
+					if ( array_key_exists( 'ctct_form_id', $value ) ) {
 						return absint( $value['ctct_form_id'] ) === $data['form_id'];
 					}
 				} elseif ( 'text' === $data['type'] ) {
-					if ( ! isset( $value['text'] ) || ! str_contains( $value['text'], '[ctct' ) ) {
-						return false;
-					}
-					return ( str_contains( $value['text'], "form=\"{$data['form_id']}\"" ) || str_contains( $value['text'], "form='{$data['form_id']}'" ) );
+					return isset( $value['text'] ) && constant_contact_content_has_form( (string) $value['text'], $data['form_id'] );
+				} elseif ( 'block' === $data['type'] ) {
+					return isset( $value['content'] ) && constant_contact_content_has_form( (string) $value['content'], $data['form_id'] );
 				}
 				return false;
 			}
@@ -709,9 +831,9 @@ function constant_contact_walk_widget_references( array &$value, $key, $type ) {
 		'type'    => 'widget',
 		'widget'  => $type,
 		'url'     => admin_url( 'widgets.php' ),
-		'name'    => $wp_registered_widgets[ $widget_id ]['name'],
-		'title'   => 'ctct_form' === $type ? $value['ctct_title'] : $value['title'],
-		'sidebar' => $wp_registered_sidebars[ array_shift( $sidebars ) ]['name'],
+		'name'    => $wp_registered_widgets[ $widget_id ]['name'] ?? $type,
+		'title'   => ( 'ctct_form' === $type ? $value['ctct_title'] ?? '' : $value['title'] ?? '' ),
+		'sidebar' => $wp_registered_sidebars[ (string) array_shift( $sidebars ) ]['name'] ?? '',
 	];
 }
 
@@ -760,6 +882,47 @@ function constant_contact_remove_form_references_on_restore( $post_id ): void {
 	update_option( ConstantContact_Notifications::$deleted_forms, $option );
 }
 add_action( 'untrashed_post', 'constant_contact_remove_form_references_on_restore' );
+
+/**
+ * Re-check saved references to deleted forms and drop those no longer present.
+ *
+ * References are saved when a form is trashed. Posts and widgets can later be edited,
+ * trashed, or deleted, so the saved list is refreshed before it is shown.
+ *
+ * @since 2.22.4
+ *
+ * @return array Current references, keyed by deleted form ID.
+ */
+function constant_contact_prune_deleted_form_references(): array {
+	$option = get_option( ConstantContact_Notifications::$deleted_forms, [] );
+
+	if ( empty( $option ) || ! is_array( $option ) ) {
+		return [];
+	}
+
+	$current = [];
+
+	foreach ( array_keys( $option ) as $form_id ) {
+		$references = array_filter(
+			array_merge(
+				constant_contact_get_posts_by_form( absint( $form_id ) ),
+				constant_contact_get_widgets_by_form( absint( $form_id ) )
+			)
+		);
+
+		if ( ! empty( $references ) ) {
+			$current[ $form_id ] = $references;
+		}
+	}
+
+	if ( empty( $current ) ) {
+		delete_option( ConstantContact_Notifications::$deleted_forms );
+	} elseif ( $current !== $option ) {
+		update_option( ConstantContact_Notifications::$deleted_forms, $current );
+	}
+
+	return $current;
+}
 
 /**
  * Return an array of countries.
@@ -921,3 +1084,34 @@ function constant_contact_test_api_ajax_handler(): bool {
 	exit();
 }
 add_action( 'wp_ajax_constant_contact_test_api_ajax_handler', 'constant_contact_test_api_ajax_handler' );
+
+/**
+ * Determine whether an email address is valid enough to submit to Constant Contact.
+ *
+ * WordPress' is_email() and sanitize_email() both accept local parts that the
+ * Constant Contact API rejects (consecutive dots, leading/trailing dots), and
+ * the browser's native type="email" validation accepts dotless domains. Pairing
+ * is_email() with PHP's FILTER_VALIDATE_EMAIL covers both gaps.
+ *
+ * @since 2.22.4
+ *
+ * @param mixed $email Email address to check.
+ * @return bool
+ */
+function constant_contact_is_valid_email( $email ): bool {
+	$is_valid = is_string( $email )
+		&& '' !== $email
+		&& sanitize_email( $email ) === $email
+		&& false !== is_email( $email )
+		&& false !== filter_var( $email, FILTER_VALIDATE_EMAIL );
+
+	/**
+	 * Filters whether a submitted email address is considered valid.
+	 *
+	 * @since 2.22.4
+	 *
+	 * @param bool  $is_valid Whether the email address is valid.
+	 * @param mixed $email    Email address being checked.
+	 */
+	return (bool) apply_filters( 'constant_contact_is_valid_email', $is_valid, $email );
+}

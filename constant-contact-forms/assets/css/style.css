@@ -144,7 +144,8 @@
   position: absolute !important;
   top: -9999px !important;
 }
-.ctct-form-wrapper .no-recaptcha .ctct-submitted:disabled {
+.ctct-form-wrapper .no-recaptcha .ctct-submitted:disabled,
+.ctct-form-wrapper .ctct-submitting .ctct-submitted {
   background-image: url(../images/oval.min.svg);
   background-position: center;
   background-repeat: no-repeat;

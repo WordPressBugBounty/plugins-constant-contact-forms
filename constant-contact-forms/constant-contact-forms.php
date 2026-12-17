@@ -12,7 +12,7 @@
  * Plugin Name: Constant Contact Forms for WordPress
  * Plugin URI:  https://www.constantcontact.com
  * Description: Be a better marketer. All it takes is Constant Contact email marketing.
- * Version:     2.22.3
+ * Version:     2.22.4
  * Author:      Constant Contact
  * Author URI:  https://www.constantcontact.com/index?pn=miwordpress
  * Requires PHP: 8.1
@@ -77,7 +77,7 @@ class Constant_Contact {
 	 * @since 1.0.0
 	 * @var string
 	 */
-	const VERSION = '2.22.3';
+	const VERSION = '2.22.4';
 
 	/**
 	 * URL of plugin directory.
@@ -509,6 +509,7 @@ class Constant_Contact {
 
 		// Clear out connection data when deactivating plugin.
 		delete_option( 'ctct_access_token' );
+		delete_option( 'ctct_access_token_timestamp' );
 		delete_option( '_ctct_access_token' );
 		delete_option( 'ctct_refresh_token' );
 		delete_option( '_ctct_refresh_token' );
